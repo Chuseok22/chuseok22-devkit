@@ -66,3 +66,19 @@ describe('컨셉 개수', () => {
     expect(files.length).toBeLessThanOrEqual(8)
   })
 })
+
+describe.each(files)('%s 색 대비', (file) => {
+  const root = html(file).match(/:root \{([\s\S]*?)\}/)[1]
+  const color = (name) => root.match(new RegExp(`--${name}: (#[0-9a-fA-F]{6})`))[1]
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+
+  it('보조 글씨(--muted)가 바탕(--bg)과 4.5:1 이상이다', () => {
+    const [light, dark] = [luminance(color('muted')), luminance(color('bg'))].sort((a, b) => b - a)
+    expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5)
+  })
+})
