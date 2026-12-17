@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lavender</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style id="theme">
+  :root {
+    --bg: #f3f2ff;
+    --surface: #ffffff;
+    --ink: #16152b;
+    --muted: #5e5c78;
+    --accent: #5856d6;
+    --accent-2: #7a5af8;
+    --line: #dad7f0;
+    --font-title: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    --font-body: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  }
+  .slide { background: var(--bg); color: var(--ink); font-family: var(--font-body); padding: 96px 108px 120px; display: flex; flex-direction: column; }
+  .kicker { font-size: 26px; font-weight: 700; color: var(--muted); }
+  .title { font-family: var(--font-title); font-size: 68px; font-weight: 800; letter-spacing: -.03em; line-height: 1.18; margin-top: 18px; }
+  [data-kind="cover"] .title { font-size: 132px; margin-top: 0; }
+  .subtitle { font-size: 46px; margin-top: 32px; line-height: 1.35; }
+  .meta, .source { position: absolute; left: 108px; bottom: 40px; font-size: 22px; color: var(--muted); }
+  .cards { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; margin: auto 0; }
+  .card h3 { font-size: 48px; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; }
+  .card p { font-size: 32px; line-height: 1.5; margin-top: 20px; }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px; margin: auto 0; }
+  .value { display: block; font-family: var(--font-title); font-size: 96px; font-weight: 800; letter-spacing: -.04em; line-height: 1.2; }
+  .label { display: block; font-size: 34px; margin-top: 20px; }
+  .slide { background: linear-gradient(135deg, #f7f6ff 0%, var(--bg) 55%, #d9d5fb 100%); }
+  [data-kind="cover"] { justify-content: center; }
+  [data-kind="cover"] .title, [data-kind="cover"] .subtitle { max-width: 900px; }
+  [data-kind="cover"] .title { font-weight: 900; color: var(--accent); }
+  .subtitle { color: var(--muted); font-weight: 600; }
+  .phone { position: absolute; width: 360px; height: 740px; padding: 28px 22px; background: var(--surface); border: 14px solid var(--ink); border-radius: 62px; box-shadow: 0 50px 90px rgba(60, 40, 160, .25); }
+  .phone.back { right: 450px; top: 220px; transform: rotate(-7deg); }
+  .phone.front { right: 140px; top: 150px; transform: rotate(4deg); }
+  .phone i { display: block; width: 110px; height: 30px; margin: 0 auto 44px; border-radius: 20px; background: var(--ink); }
+  .phone b { display: block; width: 62%; height: 26px; margin-bottom: 30px; border-radius: 10px; background: var(--ink); }
+  .phone s { display: block; height: 130px; margin-bottom: 22px; border-radius: 22px; background: #ecebfb; }
+  .kicker { align-self: flex-start; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 999px; padding: 10px 28px; color: #fff; }
+  .card { background: var(--surface); border-radius: 36px; padding: 52px 48px; min-height: 390px; box-shadow: 0 24px 60px rgba(88, 86, 214, .13); }
+  .badge { display: grid; place-items: center; width: 76px; height: 76px; margin-bottom: 68px; border-radius: 22px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-size: 30px; font-weight: 800; }
+  .card p { color: var(--muted); }
+  .stat { background: var(--surface); border-radius: 36px; padding: 72px 44px; text-align: center; box-shadow: 0 24px 60px rgba(88, 86, 214, .13); }
+  .value { color: var(--accent); font-size: 84px; }
+  .stat::after { content: ""; display: block; width: 120px; height: 10px; margin: 36px auto 0; border-radius: 6px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+  .label { color: var(--muted); }
+</style>
+</head>
+<body>
+<!-- slides:start -->
+<section class="slide" data-kind="cover">
+  <div class="phones" aria-hidden="true"><div class="phone back"><i></i><b></b><s></s><s></s><s></s></div><div class="phone front"><i></i><b></b><s></s><s></s><s></s></div></div>
+  <h1 class="title">모임 도우미</h1>
+  <p class="subtitle">일정 조율 서비스 소개</p>
+  <p class="meta">팀 이름 · 발표일</p>
+</section>
+<section class="slide" data-kind="content">
+  <p class="kicker">01 배경</p>
+  <h2 class="title">문제 정의</h2>
+  <ul class="cards">
+    <li class="card"><span class="badge">1</span><h3>흩어진 답장</h3><p>여러 대화방에 남는 가능 날짜</p></li>
+    <li class="card"><span class="badge">2</span><h3>늦은 확정</h3><p>마지막 한 명을 기다리는 시간</p></li>
+    <li class="card"><span class="badge">3</span><h3>잊힌 약속</h3><p>당일에야 확인하는 장소</p></li>
+  </ul>
+</section>
+<section class="slide" data-kind="numbers">
+  <p class="kicker">02 결과</p>
+  <h2 class="title">도입 효과</h2>
+  <div class="stats">
+    <div class="stat"><b class="value">3일 → 1일</b><span class="label">일정 확정까지</span></div>
+    <div class="stat"><b class="value">12명</b><span class="label">평균 참여 인원</span></div>
+    <div class="stat"><b class="value">40%</b><span class="label">줄어든 재공지</span></div>
+  </div>
+  <p class="source">출처: 예시 값 (2000)</p>
+</section>
+<!-- slides:end -->
+<!-- viewer:start -->
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  .slide { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; overflow: hidden; transform: translate(-50%, -50%) scale(var(--scale, 1)); word-break: keep-all; overflow-wrap: break-word; }
+  .slide:not(.current) { display: none !important; }
+  .slide h1, .slide h2, .slide .value { overflow-wrap: normal; min-width: 0; max-width: 100%; }
+  .slide .value { white-space: nowrap; }
+  .page-number { position: absolute; right: 56px; bottom: 40px; font-size: 22px; color: var(--muted); font-variant-numeric: tabular-nums; }
+</style>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll('.slide')];
+  const pad = (n) => String(n).padStart(2, '0');
+  slides.forEach((slide, i) => {
+    const number = document.createElement('div');
+    number.className = 'page-number';
+    number.textContent = `${pad(i + 1)} / ${pad(slides.length)}`;
+    slide.append(number);
+  });
+
+  // 긴 제목과 큰 숫자는 줄 수(h1 3줄, h2 2줄, .value 1줄) 안에 들 때까지 글자를 줄인다.
+  const fitText = (slide) => {
+    slide.querySelectorAll('h1, h2, .value').forEach((element) => {
+      element.style.fontSize = '';
+      const maxLines = element.matches('h1') ? 3 : element.matches('h2') ? 2 : 1;
+      let size = parseFloat(getComputedStyle(element).fontSize);
+      const lines = () => {
+        const style = getComputedStyle(element);
+        return Math.round((element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / parseFloat(style.lineHeight));
+      };
+      while (size > 32 && (element.scrollWidth > element.clientWidth || lines() > maxLines)) {
+        size -= 4;
+        element.style.fontSize = `${size}px`;
+      }
+    });
+  };
+
+  let current = -1;
+  const videos = () => slides[current].querySelectorAll('video');
+  const fromHash = () => {
+    const n = Number(location.hash.slice(1));
+    return Number.isInteger(n) && n >= 1 && n <= slides.length ? n - 1 : 0;
+  };
+  const show = (index) => {
+    const next = Math.max(0, Math.min(slides.length - 1, index));
+    if (next !== current) {
+      if (current >= 0) {
+        videos().forEach((video) => { video.pause(); video.currentTime = 0; });
+        slides[current].classList.remove('current');
+      }
+      current = next;
+      slides[current].classList.add('current');
+      fitText(slides[current]);
+      videos().forEach((video) => { video.muted = true; video.currentTime = 0; video.play().catch(() => {}); });
+    }
+    if (location.hash !== `#${current + 1}`) history.replaceState(null, '', `#${current + 1}`);
+  };
+
+  const steps = { ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1 };
+  addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key in steps) show(current + steps[event.key]);
+    else if (event.key === 'Home') show(0);
+    else if (event.key === 'End') show(slides.length - 1);
+    else return;
+    event.preventDefault();
+  });
+  addEventListener('hashchange', () => show(fromHash()));
+  const fit = () => document.documentElement.style.setProperty('--scale', Math.min(innerWidth / 1920, innerHeight / 1080));
+  addEventListener('resize', fit);
+  fit();
+  show(fromHash());
+  document.fonts.ready.then(() => fitText(slides[current]));
+})();
+</script>
+<!-- viewer:end -->
+</body>
+</html>

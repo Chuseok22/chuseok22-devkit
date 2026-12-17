@@ -1,0 +1,6 @@
+{
+  "name": "devkit",
+  "version": "0.1.0",
+  "description": "HTML 발표 덱의 초반 디자인을 빠르게 잡는 skill",
+  "skills": "./skills/"
+}
