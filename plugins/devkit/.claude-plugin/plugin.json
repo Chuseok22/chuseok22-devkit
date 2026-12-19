@@ -1,7 +1,7 @@
 {
   "name": "devkit",
-  "version": "0.1.0",
-  "description": "HTML 발표 덱의 초반 디자인을 빠르게 잡는 skill",
+  "version": "0.2.0",
+  "description": "Chuseok22의 agent skill 모음: HTML 발표 덱의 초반 디자인, 네이버 영수증 리뷰 작성",
   "author": { "name": "Chuseok22" },
   "license": "MIT"
 }

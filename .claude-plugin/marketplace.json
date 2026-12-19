@@ -6,7 +6,7 @@
     {
       "name": "devkit",
       "source": "./plugins/devkit",
-      "description": "HTML 발표 덱의 초반 디자인을 빠르게 잡는 skill"
+      "description": "Chuseok22의 agent skill 모음: HTML 발표 덱의 초반 디자인, 네이버 영수증 리뷰 작성"
     }
   ]
 }

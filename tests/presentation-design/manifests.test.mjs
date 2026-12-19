@@ -14,7 +14,7 @@ describe('manifests', () => {
     expect([claudePlugin.name, codexPlugin.name, claudeMarket.plugins[0].name, codexMarket.plugins[0].name])
       .toEqual(['devkit', 'devkit', 'devkit', 'devkit'])
     expect([claudePlugin.version, codexPlugin.version, read('package.json').version])
-      .toEqual(['0.1.0', '0.1.0', '0.1.0'])
+      .toEqual(['0.2.0', '0.2.0', '0.2.0'])
   })
 
   it('Codex 항목에 필수 필드가 있다', () => {
@@ -28,5 +28,6 @@ describe('manifests', () => {
   it('skill 경로가 있다', () => {
     expect(codexPlugin.skills).toBe('./skills/')
     expect(existsSync('plugins/devkit/skills/presentation-design/SKILL.md')).toBe(true)
+    expect(existsSync('plugins/devkit/skills/naver-receipt-review/SKILL.md')).toBe(true)
   })
 })
