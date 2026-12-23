@@ -1,0 +1,266 @@
+# DSM(시놀로지 NAS) nginx 블루그린 무중단 배포
+#
+# DSM 리버스 프록시 설정에서 SERVICE_DOMAIN의 포트 한 줄만 바꿔 새 컨테이너로 넘긴다.
+# 필요한 Secret: SERVER_HOST, SERVER_USER, SERVER_PASSWORD (SSH와 sudo에 함께 쓴다)
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: "{PROJECT_NAME}"  # 컨테이너 이름은 {PROJECT_NAME}-blue, {PROJECT_NAME}-green
+  IMAGE: "{IMAGE}"  # 태그까지 적는다
+  LEGACY_CONTAINER: "{LEGACY_CONTAINER}"  # 지금 BLUE_PORT로 떠 있는 컨테이너 이름. 없으면 빈 값
+
+  SERVICE_DOMAIN: "{SERVICE_DOMAIN}"  # 이 도메인의 포트만 바꾼다
+  CONTAINER_INTERNAL_PORT: "{CONTAINER_INTERNAL_PORT}"
+  BLUE_PORT: "{BLUE_PORT}"  # 지금 DSM 리버스 프록시에 적힌 포트
+  GREEN_PORT: "{GREEN_PORT}"  # NAS에서 아무도 쓰지 않는 포트
+
+  HEALTHCHECK_PATH: "{HEALTHCHECK_PATH}"  # 준비가 끝났을 때만 200을 주는 주소
+  HEALTHCHECK_MAX_RETRIES: "90"
+  HEALTHCHECK_RETRY_INTERVAL: "2"
+  STOP_TIMEOUT_SECONDS: "70"  # 앱이 처리하던 요청을 끝내는 시간보다 길게
+
+  NGINX_CONF: "/etc/nginx/sites-enabled/server.ReverseProxy.conf"
+  NGINX_BACKUP_DIR: "/volume1/project/{PROJECT_NAME}/nginx/backups"
+  NGINX_BACKUP_KEEP: "10"
+  SSH_PORT: "{SSH_PORT}"
+
+# 같은 프로젝트의 배포가 겹치지 않게 한다. 도는 배포는 도중에 끊지 않는다
+concurrency:
+  group: dsm-blue-green-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+        env:
+          SERVER_PASSWORD: ${{ secrets.SERVER_PASSWORD }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          port: ${{ env.SSH_PORT }}
+          command_timeout: 15m
+          envs: SERVER_PASSWORD
+          script: |
+            set -e
+            export PATH=$PATH:/usr/local/bin
+            SUDO() { echo "$SERVER_PASSWORD" | sudo -S "$@"; }
+
+            PROJECT_NAME="${{ env.PROJECT_NAME }}"
+            IMAGE="${{ env.IMAGE }}"
+            SERVICE_DOMAIN="${{ env.SERVICE_DOMAIN }}"
+            NGINX_CONF="${{ env.NGINX_CONF }}"
+            NGINX_BACKUP_DIR="${{ env.NGINX_BACKUP_DIR }}"
+
+            has_container() { SUDO docker ps -a --format '{{.Names}}' | grep -qx "$1"; }
+            port_of() { if [ "$1" = "blue" ]; then echo "${{ env.BLUE_PORT }}"; else echo "${{ env.GREEN_PORT }}"; fi; }
+
+            # 같은 포트에 다른 서비스가 떠 있을 수 있어 우리 컨테이너인지도 함께 본다
+            is_healthy() { SUDO docker ps --format '{{.Names}}' | grep -qx "$PROJECT_NAME-$1" && curl -fs -o /dev/null --max-time 5 "http://localhost:$(port_of $1)${{ env.HEALTHCHECK_PATH }}"; }
+            wait_until_healthy() {
+              for i in $(seq 1 ${{ env.HEALTHCHECK_MAX_RETRIES }}); do
+                if is_healthy "$1"; then
+                  echo "✅ Health check passed: $1 (attempt $i)"
+                  return 0
+                fi
+                sleep ${{ env.HEALTHCHECK_RETRY_INTERVAL }}
+              done
+              echo "❌ Health check failed: $1"
+              return 1
+            }
+
+            # 처리하던 요청을 끝낼 시간을 주고 끈다
+            stop_container() { SUDO docker stop -t ${{ env.STOP_TIMEOUT_SECONDS }} "$1" >/dev/null; }
+
+            # DSM이 만든 설정에는 다른 서비스도 함께 있다. 우리 도메인 블록에서 포트가 적힌 줄의 "줄번호 포트"만 찾는다
+            find_proxy_line() {
+              awk -v domain="$SERVICE_DOMAIN" '
+                /^[[:space:]]*server[[:space:]]*([{]|$)/ { is_ours = 0 }
+                $1 == "server_name" { for (i = 2; i <= NF; i++) { name = $i; sub(/;$/, "", name); if (name == domain) is_ours = 1 } }
+                is_ours && $1 == "proxy_pass" && $2 ~ /^https?:[/][/](localhost|127[.]0[.]0[.]1):[0-9]+;$/ { port = $2; sub(/^.*:/, "", port); sub(/;$/, "", port); print NR, port }
+              ' "$NGINX_CONF"
+            }
+
+            # restart는 DSM과 다른 서비스까지 끊으므로 쓰지 않는다. reload가 실패하면 nginx는 쓰던 설정을 그대로 쓴다
+            reload_nginx() { SUDO nginx -t && SUDO systemctl reload nginx; }
+
+            # 우리 포트 한 줄만 바꾼다. 실패하면 0이 아닌 값을 돌려주고, 3이면 nginx가 어느 쪽을 보는지 알 수 없다
+            change_port() {
+              set -- "$1" $(find_proxy_line)
+              [ $# -eq 3 ] || { echo "❌ nginx 설정에서 우리 포트를 한 줄로 찾지 못했습니다"; return 1; }
+              if [ "$1" = "$3" ]; then
+                reload_nginx || return 3
+                return 0
+              fi
+
+              BACKUP_FILE="$NGINX_BACKUP_DIR/server.ReverseProxy.conf.$(date +%Y%m%d_%H%M%S).bak"
+              SUDO mkdir -p "$NGINX_BACKUP_DIR" && SUDO cp "$NGINX_CONF" "$BACKUP_FILE" || return 1
+              echo "💾 nginx config backup: $BACKUP_FILE"
+
+              NEW_CONF=$(mktemp) || return 1
+              sed "$2s/:$3;/:$1;/" "$BACKUP_FILE" > "$NEW_CONF"
+              # 다른 도메인을 건드리지 않게, 바뀐 줄이 우리 한 줄뿐이고 그사이 아무도 파일을 고치지 않았을 때만 쓴다
+              if [ "$(diff "$BACKUP_FILE" "$NEW_CONF" | grep -c '^[<>]')" -ne 2 ] || ! cmp -s "$BACKUP_FILE" "$NGINX_CONF"; then
+                echo "❌ 우리 포트 한 줄만 바뀐다고 확인하지 못해 nginx 설정을 건드리지 않습니다"
+                rm -f "$NEW_CONF"
+                return 1
+              fi
+              echo "🔀 nginx: $3 → $1 (line $2)"
+              if SUDO cp "$NEW_CONF" "$NGINX_CONF" && cmp -s "$NEW_CONF" "$NGINX_CONF" && reload_nginx; then
+                rm -f "$NEW_CONF"
+                return 0
+              fi
+              rm -f "$NEW_CONF"
+              echo "↩️ Restoring the nginx config: $BACKUP_FILE"
+              SUDO cp "$BACKUP_FILE" "$NGINX_CONF" && reload_nginx && return 1
+              echo "❌ nginx 설정을 되돌리지 못했습니다. 직접 확인해야 합니다: $BACKUP_FILE"
+              return 3
+            }
+
+            # 같은 NAS에 배포하는 다른 프로젝트와 설정 파일을 동시에 고치지 않게 한 번에 하나만 들어간다
+            switch_nginx() {
+              (
+                flock -w 60 9 || { echo "❌ 다른 배포가 nginx 설정을 고치고 있어 멈춥니다"; exit 1; }
+                change_port "$1"
+              ) 9>/tmp/dsm-nginx-switch.lock
+            }
+
+            # 공유기를 거치지 않고 NAS의 nginx에 바로 물어본다
+            check_domain() {
+              for i in $(seq 1 5); do
+                if curl -fsS -o /dev/null --max-time 5 --resolve "$SERVICE_DOMAIN:443:127.0.0.1" "https://$SERVICE_DOMAIN${{ env.HEALTHCHECK_PATH }}"; then
+                  echo "✅ Domain check passed"
+                  return 0
+                fi
+                sleep 2
+              done
+              echo "❌ Domain check failed"
+              return 1
+            }
+
+            # 다른 서비스의 설정이 이미 깨져 있으면 전환도 복구도 할 수 없으므로 시작하지 않는다
+            SUDO nginx -t || { echo "❌ nginx 설정에 이미 오류가 있어 배포를 시작하지 않습니다"; exit 1; }
+
+            # ============================================================
+            # Pull the Docker image
+            # ============================================================
+            echo "⬇️ Pulling Docker image: $IMAGE"
+            SUDO docker pull "$IMAGE"
+
+            # ============================================================
+            # 지금 응답하는 색(blue/green) 찾기
+            # ============================================================
+            # 블루그린으로 바꾸기 전 컨테이너. BLUE_PORT를 쓰고 있으므로 끄지 않고 이름만 blue로 바꾼다
+            LEGACY_CONTAINER="${{ env.LEGACY_CONTAINER }}"
+            if [ -n "$LEGACY_CONTAINER" ] && has_container "$LEGACY_CONTAINER" && ! has_container "$PROJECT_NAME-blue"; then
+              SUDO docker rename "$LEGACY_CONTAINER" "$PROJECT_NAME-blue"
+            fi
+
+            set -- $(find_proxy_line)
+            if [ $# -ne 2 ]; then
+              echo "❌ nginx 설정에서 $SERVICE_DOMAIN 의 포트를 한 줄로 찾지 못해 멈춥니다"
+              exit 1
+            fi
+            if [ "$(grep -cE "^[[:space:]]*proxy_pass[[:space:]].*:($(port_of blue)|$(port_of green));" "$NGINX_CONF")" -gt 1 ]; then
+              echo "❌ 다른 도메인이 $(port_of blue)이나 $(port_of green) 포트를 쓰고 있어 멈춥니다"
+              exit 1
+            fi
+            case "$2" in
+              "$(port_of blue)") OLD_COLOR=blue; NEW_COLOR=green ;;
+              "$(port_of green)") OLD_COLOR=green; NEW_COLOR=blue ;;
+              *) echo "❌ nginx가 모르는 포트($2)를 보고 있어 멈춥니다"; exit 1 ;;
+            esac
+
+            if is_healthy $NEW_COLOR; then
+              if is_healthy $OLD_COLOR; then
+                # 지난 배포가 도중에 끊겼다. nginx가 파일과 다른 쪽을 보고 있을 수 있어 파일대로 맞춘 뒤에 정리한다
+                echo "⚠️ 두 색이 모두 켜져 있어 nginx를 설정 파일대로 맞춥니다"
+                reload_nginx
+                sleep 5
+              else
+                # DSM이 설정을 다시 만들어 응답하지 않는 쪽을 보고 있다. 응답하는 쪽으로 먼저 돌려 바로 복구한다
+                echo "⚠️ nginx가 응답하지 않는 $OLD_COLOR 를 보고 있어 $NEW_COLOR 로 돌립니다"
+                switch_nginx "$(port_of $NEW_COLOR)"
+                RUNNING_COLOR=$NEW_COLOR; NEW_COLOR=$OLD_COLOR; OLD_COLOR=$RUNNING_COLOR
+              fi
+            fi
+
+            NEW_CONTAINER="$PROJECT_NAME-$NEW_COLOR"
+            OLD_CONTAINER="$PROJECT_NAME-$OLD_COLOR"
+            NEW_PORT=$(port_of $NEW_COLOR)
+            echo "🎨 $OLD_CONTAINER → $NEW_CONTAINER (port $NEW_PORT)"
+
+            # ============================================================
+            # Start the new container (the old one keeps serving)
+            # ============================================================
+            if has_container "$NEW_CONTAINER"; then
+              stop_container "$NEW_CONTAINER"
+              SUDO docker rm "$NEW_CONTAINER"
+            fi
+
+            IS_SWITCHED=false
+            DEPLOY_OK=false
+            rollback_on_failure() {
+              status=$?
+              if [ $status -eq 3 ]; then
+                echo "⚠️ Deploy failed: keeping both containers"
+              elif [ "$DEPLOY_OK" != "true" ]; then
+                echo "⚠️ Deploy failed: going back to $OLD_CONTAINER"
+                if [ "$IS_SWITCHED" = "true" ]; then
+                  # 이전 컨테이너가 응답하고 nginx를 되돌린 뒤에만 새 컨테이너를 지운다.
+                  # 그사이 다른 프로젝트가 고친 내용까지 되돌리지 않게 백업 파일 대신 우리 포트만 되돌린다
+                  SUDO docker start "$OLD_CONTAINER" && wait_until_healthy $OLD_COLOR && switch_nginx "$(port_of $OLD_COLOR)" || exit $status
+                  sleep 5
+                fi
+                SUDO docker logs --tail 50 "$NEW_CONTAINER" || true
+                SUDO docker rm -f "$NEW_CONTAINER" || true
+              fi
+              exit $status
+            }
+            trap rollback_on_failure EXIT
+
+            # 환경 변수와 볼륨처럼 프로젝트마다 다른 옵션은 여기에 더한다. 포트, 이름, 재시작 정책은 바꾸지 않는다
+            SUDO docker run -d \
+              -p $NEW_PORT:${{ env.CONTAINER_INTERNAL_PORT }} \
+              --name "$NEW_CONTAINER" \
+              --restart unless-stopped \
+              -e TZ=Asia/Seoul \
+              "$IMAGE"
+
+            wait_until_healthy $NEW_COLOR
+
+            # ============================================================
+            # Switch nginx, then stop the old container
+            # ============================================================
+            switch_nginx "$NEW_PORT"
+            IS_SWITCHED=true
+            # 바로 물으면 아직 이전 컨테이너가 답할 수 있다
+            sleep 5
+            check_domain
+
+            if has_container "$OLD_CONTAINER"; then
+              stop_container "$OLD_CONTAINER"
+              # 이전 컨테이너가 대신 응답한 것이 아닌지 끈 뒤에 한 번 더 확인한다
+              check_domain
+              DEPLOY_OK=true
+              # 서버 전체를 prune하면 다른 프로젝트의 이미지까지 지우므로 이전 이미지 하나만 지운다
+              OLD_IMAGE=$(SUDO docker inspect --format '{{.Image}}' "$OLD_CONTAINER")
+              SUDO docker rm "$OLD_CONTAINER"
+              SUDO docker rmi "$OLD_IMAGE" >/dev/null 2>&1 || echo "ℹ️ 다른 컨테이너가 쓰는 이미지라 남깁니다"
+            fi
+            DEPLOY_OK=true
+
+            ls -1t "$NGINX_BACKUP_DIR"/server.ReverseProxy.conf.*.bak | tail -n +$((${{ env.NGINX_BACKUP_KEEP }} + 1)) | while read -r old_backup; do
+              SUDO rm -f "$old_backup"
+            done
+
+            echo "✅ Deploy completed: $NEW_CONTAINER (port $NEW_PORT)"

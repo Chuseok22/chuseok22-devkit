@@ -1,6 +1,6 @@
 {
   "name": "devkit",
-  "version": "0.2.1",
-  "description": "Chuseok22의 agent skill 모음: HTML 발표 덱의 초반 디자인, 네이버 영수증 리뷰 작성",
+  "version": "0.3.0",
+  "description": "Chuseok22의 agent skill 모음: HTML 발표 덱의 초반 디자인, 네이버 영수증 리뷰 작성, 시놀로지 NAS 무중단 배포",
   "skills": "./skills/"
 }
