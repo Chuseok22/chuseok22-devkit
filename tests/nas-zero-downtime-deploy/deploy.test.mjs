@@ -40,10 +40,10 @@ function scriptOf(template, dir) {
     .replace(/\$\{\{ env\.(\w+) \}\}/g, (_, key) => ({ ...env, NGINX_CONF: join(dir, 'nginx.conf'), NGINX_BACKUP_DIR: join(dir, 'backups') })[key])
 }
 
-// 상황마다 폴더를 따로 써서 동시에 돌린다. containers: { blue: '' | 'drained' | 'off' }
+// 상황마다 폴더를 따로 써서 동시에 돌린다. containers: { blue: '' | 'drained' | 'off' | 'starting' }
 async function deploy(template, containers, { port, names = {}, ...fake } = {}) {
   const running = Object.fromEntries(Object.entries(containers).map(([color, mode]) => [names[color] ?? `app-${color}`,
-    { running: mode !== 'off', drained: mode === 'drained', startedAt: -999, ready: 0, port: color === 'green' ? '8092' : '8091' }]))
+    { running: mode !== 'off', drained: mode === 'drained', startedAt: mode === 'starting' ? 0 : -999, ready: mode === 'starting' ? 3 : 0, port: color === 'green' ? '8092' : '8091' }]))
   const dir = mkdtempSync(join(root, 'case-'))
   const statePath = join(dir, 'state.json')
   writeFileSync(statePath, JSON.stringify({ time: 0, gap: 0, isTracked: Object.values(containers).includes(''), port, containers: running }))
@@ -73,11 +73,13 @@ describe.concurrent('Traefik 배포', () => {
     ['지난 배포가 끊겨 두 색이 모두 켜짐', { blue: '', green: '' }, {}, true, { green: 'on' }],
     ['이전 컨테이너가 빠진 채 남음', { blue: 'drained', green: '' }, { READY: '20' }, true, { blue: 'on' }],
     ['이전 컨테이너가 꺼지지 않음', { blue: '' }, { STUCK: 'app-blue' }, true, { blue: 'drained', green: 'on' }],
+    ['켜지던 이전 컨테이너가 배포하는 사이 정상이 됨', { green: 'starting' }, {}, true, { blue: 'on' }],
   ])('%s', { timeout: 30000 }, async (_, containers, fake, isOk, expected) => {
     const result = await run(containers, fake)
     expect(result.isOk, result.log).toBe(isOk)
     expect(result.containers).toEqual(expected)
     expect(result.gap).toBe(0)
+    expect(result.isCut).toBe(false)
   })
 
   it.each([['상태', 'INSPECT_FAILS'], ['목록', 'LIST_FAILS']])('컨테이너 %s 조회가 실패하면 아무것도 지우지 않고 멈춘다', async (_, failure) => {

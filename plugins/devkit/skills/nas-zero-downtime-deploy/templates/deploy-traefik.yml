@@ -89,6 +89,11 @@ jobs:
               return 1
             }
 
+            # 배포하는 사이 다시 정상이 될 수 있어 지금 상태로 정하고, 읽지 못하면($2는 처음 상태) 연결돼 있다고 보고 뺀다
+            drain_if_routed() {
+              case "$(health_of "$1"):$2" in healthy:*|:healthy|:starting|:unhealthy) drain "$1" ;; esac
+            }
+
             # 처리하던 요청을 끝낼 시간을 주고 끈다. 서버 전체를 prune하면 다른 프로젝트의 이미지까지 지우므로 이 이미지 하나만 지운다
             remove_container() {
               SUDO timeout $((STOP_TIMEOUT + 20)) docker stop -t "$STOP_TIMEOUT" "$1" >/dev/null || { echo "⚠️ $1 이 꺼지지 않습니다"; return 1; }
@@ -137,7 +142,7 @@ jobs:
 
             if [ "$NEW_STATE" != "absent" ]; then
               echo "🧹 지난 배포에서 남은 $NEW 를 지웁니다"
-              if [ "$NEW_STATE" = "healthy" ]; then drain "$NEW"; fi
+              drain_if_routed "$NEW" "$NEW_STATE"
               remove_container "$NEW"
             fi
 
@@ -181,7 +186,7 @@ jobs:
             wait_until_healthy "$NEW"
             sleep "$ROUTING_WAIT"
 
-            if [ "$OLD_STATE" = "healthy" ] && [ "$(health_of "$OLD")" != "unhealthy" ]; then drain "$OLD"; fi
+            drain_if_routed "$OLD" "$OLD_STATE"
             # 이전 컨테이너가 빠졌으므로 이제 답하는 것은 새 컨테이너다
             check_route
             DEPLOY_OK=true
