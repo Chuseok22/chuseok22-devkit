@@ -1,0 +1,181 @@
+# NAS Traefik 블루그린 무중단 배포
+#
+# 새 컨테이너를 켜고 정상인 것을 확인한 뒤, 이전 컨테이너를 Traefik 연결에서 먼저 빼고 끈다. DSM 설정은 고치지 않는다.
+# 필요한 Secret: SERVER_HOST, SERVER_USER, SERVER_PASSWORD (SSH와 sudo에 함께 쓴다), SERVER_FINGERPRINT (권장)
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: "{PROJECT_NAME}"  # 컨테이너 이름은 {PROJECT_NAME}-blue, {PROJECT_NAME}-green. NAS 안에서 겹치지 않게 짓는다
+  IMAGE: "{IMAGE}"  # 태그까지 적는다
+
+  ROUTER_HOST: "{ROUTER_HOST}"  # 서비스 도메인. 밖에 열지 않는 서비스는 references/traefik.md의 "내부 서비스"를 본다
+  CONTAINER_INTERNAL_PORT: "{CONTAINER_INTERNAL_PORT}"
+  TRAEFIK_NETWORK: "traefik-network"
+  TRAEFIK_PORT: "8079"
+
+  HEALTHCHECK_PATH: "{HEALTHCHECK_PATH}"  # 준비가 끝났을 때만 200을 주는 주소
+  HEALTHCHECK_MAX_RETRIES: "90"
+  HEALTHCHECK_RETRY_INTERVAL: "2"
+  STOP_TIMEOUT_SECONDS: "{STOP_TIMEOUT_SECONDS}"  # 앱이 처리하던 요청을 끝내는 시간보다 길게
+  SSH_PORT: "{SSH_PORT}"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # 같은 프로젝트의 배포가 겹치지 않게 한다. 도는 배포는 도중에 끊지 않는다. job만 옮겨도 빠지지 않게 여기에 둔다
+    concurrency:
+      group: nas-zero-downtime-{PROJECT_NAME}
+      cancel-in-progress: false
+    steps:
+      - name: Deploy
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262 # v1.0.3
+        env:
+          SERVER_PASSWORD: ${{ secrets.SERVER_PASSWORD }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          port: ${{ env.SSH_PORT }}
+          fingerprint: ${{ secrets.SERVER_FINGERPRINT }}  # 비어 있으면 서버의 호스트 키를 확인하지 않는다
+          command_timeout: 15m
+          envs: SERVER_PASSWORD
+          script: |
+            set -e
+            export PATH=$PATH:/usr/local/bin
+            SUDO() { printf '%s\n' "$SERVER_PASSWORD" | sudo -S "$@"; }
+
+            PROJECT_NAME="${{ env.PROJECT_NAME }}"
+            IMAGE="${{ env.IMAGE }}"
+            ROUTER_HOST="${{ env.ROUTER_HOST }}"
+            HEALTH_URL="http://127.0.0.1:${{ env.CONTAINER_INTERNAL_PORT }}${{ env.HEALTHCHECK_PATH }}"
+            STOP_TIMEOUT=${{ env.STOP_TIMEOUT_SECONDS }}
+            DRAIN_FILE=/tmp/drain
+            ROUTING_WAIT=4  # Traefik이 바뀐 상태를 반영하는 시간
+
+            has_container() { SUDO docker ps -a --format '{{.Names}}' | grep -Fxq -- "$1"; }
+            health_of() { SUDO docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$1" 2>/dev/null || true; }
+
+            # 도메인으로 물으면 이전 컨테이너가 대신 답할 수 있어, 그 컨테이너의 상태를 직접 본다
+            wait_until_healthy() {
+              for i in $(seq 1 ${{ env.HEALTHCHECK_MAX_RETRIES }}); do
+                if [ "$(health_of "$1")" = "healthy" ]; then
+                  echo "✅ Health check passed: $1 (attempt $i)"
+                  return 0
+                fi
+                sleep ${{ env.HEALTHCHECK_RETRY_INTERVAL }}
+              done
+              echo "❌ Health check failed: $1"
+              return 1
+            }
+
+            # 상태 확인을 일부러 실패시켜, 컨테이너는 켜 둔 채 Traefik이 새 요청을 보내지 않게 한다
+            drain() {
+              SUDO docker exec "$1" touch "$DRAIN_FILE"
+              for i in $(seq 1 30); do
+                if [ "$(health_of "$1")" = "unhealthy" ]; then
+                  sleep "$ROUTING_WAIT"
+                  echo "🚰 Out of routing: $1"
+                  return 0
+                fi
+                sleep 1
+              done
+              echo "❌ Still in routing: $1"
+              return 1
+            }
+
+            # 처리하던 요청을 끝낼 시간을 주고 끈다. 서버 전체를 prune하면 다른 프로젝트의 이미지까지 지우므로 이 이미지 하나만 지운다
+            remove_container() {
+              SUDO timeout $((STOP_TIMEOUT + 20)) docker stop -t "$STOP_TIMEOUT" "$1" >/dev/null || { echo "⚠️ $1 이 꺼지지 않습니다"; return 1; }
+              REMOVED_IMAGE=$(SUDO docker inspect --format '{{.Image}}' "$1")
+              SUDO docker rm "$1" >/dev/null
+              SUDO docker rmi "$REMOVED_IMAGE" >/dev/null 2>&1 || echo "ℹ️ 다른 컨테이너가 쓰는 이미지라 남깁니다"
+            }
+
+            check_route() {
+              for i in $(seq 1 5); do
+                CODE=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' -H "Host: $ROUTER_HOST" "http://127.0.0.1:${{ env.TRAEFIK_PORT }}${{ env.HEALTHCHECK_PATH }}" || true)
+                if [ "$CODE" = "200" ]; then
+                  echo "✅ Traefik route check passed"
+                  return 0
+                fi
+                sleep 2
+              done
+              echo "❌ Traefik route check failed (HTTP $CODE)"
+              return 1
+            }
+
+            SUDO docker ps --format '{{.Names}}' | grep -Fxq traefik || { echo "❌ traefik 컨테이너가 꺼져 있어 배포를 시작하지 않습니다"; exit 1; }
+
+            echo "⬇️ Pulling Docker image: $IMAGE"
+            SUDO docker pull "$IMAGE"
+
+            # 요청을 받고 있는 색은 그대로 두고 다른 색에 새 버전을 켠다
+            if [ "$(health_of "$PROJECT_NAME-blue")" = "healthy" ]; then
+              OLD="$PROJECT_NAME-blue"; NEW="$PROJECT_NAME-green"
+            else
+              OLD="$PROJECT_NAME-green"; NEW="$PROJECT_NAME-blue"
+            fi
+            echo "🎨 $OLD → $NEW"
+
+            if has_container "$NEW"; then
+              echo "🧹 지난 배포에서 남은 $NEW 를 지웁니다"
+              if [ "$(health_of "$NEW")" = "healthy" ]; then drain "$NEW"; fi
+              remove_container "$NEW"
+            fi
+
+            DEPLOY_OK=false
+            rollback_on_failure() {
+              status=$?
+              if [ "$DEPLOY_OK" != "true" ]; then
+                echo "⚠️ Deploy failed: going back to $OLD"
+                SUDO docker logs --tail 50 "$NEW" || true
+                if has_container "$OLD"; then
+                  # 이전 컨테이너를 다시 연결한 뒤에만 새 컨테이너를 지운다
+                  SUDO docker exec "$OLD" rm -f "$DRAIN_FILE" && wait_until_healthy "$OLD" || exit $status
+                  sleep "$ROUTING_WAIT"
+                fi
+                SUDO docker rm -f "$NEW" || true
+              fi
+              exit $status
+            }
+            trap rollback_on_failure EXIT
+
+            # 이미지에 있는 도구로 200인지 본다. curl과 wget이 없으면(python slim) 포트가 열렸는지만 본다
+            HEALTH_CMD="[ -f $DRAIN_FILE ] && exit 1; if command -v curl >/dev/null 2>&1; then [ \"\$(curl -s -o /dev/null -w '%{http_code}' $HEALTH_URL)\" = 200 ]; elif command -v wget >/dev/null 2>&1; then wget -S -O /dev/null $HEALTH_URL 2>&1 | grep -E 'HTTP/[0-9.]+ ' | head -1 | grep -q ' 200'; else bash -c 'exec 3<>/dev/tcp/127.0.0.1/${{ env.CONTAINER_INTERNAL_PORT }}'; fi"
+
+            # 환경 변수와 볼륨처럼 프로젝트마다 다른 옵션은 -e TZ 아래에 더한다. 포트(-p)는 열지 않는다.
+            # 라벨은 두 색이 같아야 한다. 다르면 Traefik이 둘 다 연결하지 않는다
+            SUDO docker run -d \
+              --name "$NEW" \
+              --network "${{ env.TRAEFIK_NETWORK }}" \
+              --restart unless-stopped \
+              --health-cmd "$HEALTH_CMD" \
+              --health-interval 3s \
+              --health-timeout 5s \
+              --health-retries 3 \
+              --label "traefik.enable=true" \
+              --label "traefik.http.routers.$PROJECT_NAME.rule=Host(\`$ROUTER_HOST\`)" \
+              --label "traefik.http.routers.$PROJECT_NAME.entrypoints=web" \
+              --label "traefik.http.services.$PROJECT_NAME.loadbalancer.server.port=${{ env.CONTAINER_INTERNAL_PORT }}" \
+              -e TZ=Asia/Seoul \
+              "$IMAGE"
+
+            wait_until_healthy "$NEW"
+            sleep "$ROUTING_WAIT"
+
+            if [ "$(health_of "$OLD")" = "healthy" ]; then drain "$OLD"; fi
+            # 이전 컨테이너가 빠졌으므로 이제 답하는 것은 새 컨테이너다
+            check_route
+            DEPLOY_OK=true
+
+            if has_container "$OLD"; then
+              # 새 컨테이너는 이미 확인했으므로 이전 컨테이너가 꺼지지 않아도 배포는 끝낸다
+              remove_container "$OLD" || true
+            fi
+            echo "✅ Deploy completed: $NEW"

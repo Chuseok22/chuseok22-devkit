@@ -1,0 +1,16 @@
+# 이미지를 만들어 올리는 job. 이미 빌드 job이 있으면 쓰지 않는다. deploy job에 needs: build를 더한다
+# 필요한 Secret: DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Dockerfile이 미리 빌드한 결과(jar, .next/standalone 등)를 복사한다면 그 빌드 단계를 여기에 넣는다
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        with:
+          context: "{PROJECT_PATH}"  # 저장소 루트면 .
+          push: true
+          tags: ${{ env.IMAGE }}
