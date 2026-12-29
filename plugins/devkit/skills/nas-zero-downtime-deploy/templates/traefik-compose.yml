@@ -1,0 +1,35 @@
+# NAS의 /volume1/docker/docker-compose/traefik/docker-compose.yml
+# 비밀번호 해시가 들어가므로 저장소에 올리지 않는다
+services:
+  traefik:
+    image: traefik:v3.8.3
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      # 라벨을 붙인 컨테이너만 연결한다
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=traefik-network
+      - --entrypoints.web.address=:8079
+      # DSM이 넘기는 사용자 IP와 HTTPS 정보를 믿는다
+      - --entrypoints.web.forwardedheaders.trustedips=172.16.0.0/12
+      - --api.dashboard=true
+    ports:
+      # NAS 안에서만 접속한다. 밖에서는 DSM 역방향 프록시를 거친다
+      - "127.0.0.1:8079:8079"
+    volumes:
+      # :ro여도 Docker 제어 권한은 막지 못한다
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - traefik-network
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.dashboard.rule=Host(`{DASHBOARD_DOMAIN}`)
+      - traefik.http.routers.dashboard.service=api@internal
+      - traefik.http.routers.dashboard.middlewares=dashboard-auth
+      # openssl passwd -apr1 | sed 's/\$/$$/g' 의 결과를 넣는다. compose에서는 $를 $$로 적는다
+      - traefik.http.middlewares.dashboard-auth.basicauth.users={DASHBOARD_USER}:{DASHBOARD_PASSWORD_HASH}
+
+networks:
+  traefik-network:
+    name: traefik-network
