@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { basename } from 'node:path'
 
-const { STATE, NGINX_CONF, READY = '5', NEVER_READY, STUCK, ROUTE_DOWN, BAD_NGINX, PULL_FAILS, INSPECT_FAILS, KILLED_WHILE_SWITCHING } = process.env
+const { STATE, NGINX_CONF, READY = '5', NEVER_READY, STUCK, ROUTE_DOWN, BAD_NGINX, PULL_FAILS, INSPECT_FAILS, LIST_FAILS, READ_FAILS_AT, KILLED_WHILE_SWITCHING } = process.env
 const state = JSON.parse(readFileSync(STATE, 'utf8'))
 const command = basename(process.argv[1])
 const args = process.argv.slice(2)
@@ -54,13 +54,18 @@ if (command === 'curl') {
 
 const name = args.at(-1)
 const container = state.containers[name]
+// 컨테이너 목록과 상태를 묻는 횟수를 세고, 정한 순서의 조회만 실패시킨다
+if (args[0] === 'ps' || (args[0] === 'inspect' && !text.includes('.Image'))) {
+  state.reads = (state.reads ?? 0) + 1
+  if (state.reads === Number(READ_FAILS_AT)) done(1)
+}
 switch (args[0]) {
   case 'pull': done(PULL_FAILS ? 1 : 0)
-  case 'ps': done(0, ['traefik', ...Object.keys(state.containers).filter((n) => text.includes('-a') || state.containers[n].running)].join('\n') + '\n')
+  case 'ps': if (LIST_FAILS && text.includes('-a')) done(1); done(0, ['traefik', ...Object.keys(state.containers).filter((n) => text.includes('-a') || state.containers[n].running)].join('\n') + '\n')
   case 'inspect': if (INSPECT_FAILS) done(1); container ? done(0, `${text.includes('.Image') ? 'sha256:old' : healthOf(container)}\n`) : done(1, '\n')
   case 'rename': state.containers[args[2]] = state.containers[args[1]]; delete state.containers[args[1]]; done()
   case 'start': Object.assign(container, { running: true, startedAt: state.time - 999 }); done()
-  case 'stop': if (STUCK === name) done(1); container.running = false; done()
+  case 'stop': if (STUCK === name) done(1); if (!state.port && healthOf(container) === 'healthy') state.isCut = true; container.running = false; done()
   case 'rm': if (container?.running && args[1] !== '-f') done(1); container ? delete state.containers[name] : done(1); done()
   case 'exec': if (!state.containers[args[1]]?.running) done(1); state.containers[args[1]].drained = args[2] === 'touch'; done()
   case 'run': {
