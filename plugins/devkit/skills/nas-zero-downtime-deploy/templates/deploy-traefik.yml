@@ -115,6 +115,16 @@ jobs:
             echo "⬇️ Pulling Docker image: $IMAGE"
             SUDO docker pull "$IMAGE"
 
+            # 상태를 읽지 못한 것을 "없다"로 보면 멀쩡한 컨테이너를 지우게 되므로, 지우기 전에 멈춘다
+            for color in blue green; do
+              if has_container "$PROJECT_NAME-$color"; then
+                case "$(health_of "$PROJECT_NAME-$color")" in
+                  healthy|unhealthy|starting) ;;
+                  *) echo "❌ $PROJECT_NAME-$color 의 상태를 읽지 못해 멈춥니다. 이 템플릿이 만든 컨테이너인지 확인하세요"; exit 1 ;;
+                esac
+              fi
+            done
+
             # 요청을 받고 있는 색은 그대로 두고 다른 색에 새 버전을 켠다
             if [ "$(health_of "$PROJECT_NAME-blue")" = "healthy" ]; then
               OLD="$PROJECT_NAME-blue"; NEW="$PROJECT_NAME-green"
@@ -146,8 +156,8 @@ jobs:
             }
             trap rollback_on_failure EXIT
 
-            # 이미지에 있는 도구로 200인지 본다. curl과 wget이 없으면(python slim) 포트가 열렸는지만 본다
-            HEALTH_CMD="[ -f $DRAIN_FILE ] && exit 1; if command -v curl >/dev/null 2>&1; then [ \"\$(curl -s -o /dev/null -w '%{http_code}' $HEALTH_URL)\" = 200 ]; elif command -v wget >/dev/null 2>&1; then wget -S -O /dev/null $HEALTH_URL 2>&1 | grep -E 'HTTP/[0-9.]+ ' | head -1 | grep -q ' 200'; else bash -c 'exec 3<>/dev/tcp/127.0.0.1/${{ env.CONTAINER_INTERNAL_PORT }}'; fi"
+            # 이미지에 있는 도구로 200인지 본다. curl과 wget이 없으면(python slim) bash로 직접 묻는다
+            HEALTH_CMD="[ -f $DRAIN_FILE ] && exit 1; if command -v curl >/dev/null 2>&1; then [ \"\$(curl -s -o /dev/null -w '%{http_code}' $HEALTH_URL)\" = 200 ]; elif command -v wget >/dev/null 2>&1; then wget -S -O /dev/null $HEALTH_URL 2>&1 | grep -E 'HTTP/[0-9.]+ ' | head -1 | grep -q ' 200'; else bash -c 'exec 3<>/dev/tcp/127.0.0.1/${{ env.CONTAINER_INTERNAL_PORT }}; printf \"GET ${{ env.HEALTHCHECK_PATH }} HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3; head -1 <&3 | grep -q \" 200\"'; fi"
 
             # 환경 변수와 볼륨처럼 프로젝트마다 다른 옵션은 -e TZ 아래에 더한다. 포트(-p)는 열지 않는다.
             # 라벨은 두 색이 같아야 한다. 다르면 Traefik이 둘 다 연결하지 않는다

@@ -45,8 +45,8 @@ description: "시놀로지 NAS(DSM)에 Docker로 배포하는 서비스를 GitHu
 
 **그 밖의 저장소**는 이 skill의 템플릿을 쓴다.
 1. 고른 방식의 템플릿 **하나만** 넣는다: [deploy-traefik.yml](templates/deploy-traefik.yml) 또는 [deploy-dsm-nginx.yml](templates/deploy-dsm-nginx.yml).
-2. 기존 배포가 있으면 빌드와 시크릿 처리는 두고, 배포 job과 `env`만 옮긴다. 없으면 [build.yml](templates/build.yml)의 job을 더한다. 배포 job에 `needs: build`를 넣는다.
-3. `{…}` 자리를 채운다. 모르는 값은 추측하지 않고 묻는다. 남은 `{…}`가 없는지 확인한다.
+2. 기존 배포가 있으면 빌드와 시크릿 처리는 두고, 배포 job과 `env`만 옮긴다. 없으면 [build.yml](templates/build.yml)의 job을 더한다. 배포 job의 `needs`에는 **실제 빌드 job의 이름**을 넣는다(`build.yml`을 더했으면 `build`).
+3. `{…}` 자리를 채운다. 모르는 값은 추측하지 않고 묻는다. 남은 `{…}`가 없는지 확인한다. 저장소가 공개이고 도메인을 드러내지 않으려면 도메인 자리에 `${{ vars.SERVICE_DOMAIN }}`을 넣고 값은 저장소 변수에 둔다.
 4. **기존 `docker run`의 환경 변수, 볼륨, 네트워크를 모두 옮긴다.** 하나라도 빠지면 새 컨테이너가 다르게 동작한다.
 5. 설정 파일을 이미지에 넣고 있고 이미지가 공개면 알리고, 서버에 둔 파일을 `-v`로 연결하게 바꾼다.
 6. push 조건은 기존 배포의 것을 옮기고 기존 배포의 push는 끈다. 둘 다 켜지면 두 번 배포된다. **Traefik은 전환이 끝날 때까지 새 배포를 수동 실행으로 둔다.**
@@ -59,7 +59,7 @@ description: "시놀로지 NAS(DSM)에 Docker로 배포하는 서비스를 GitHu
 | `STOP_TIMEOUT_SECONDS` | 70 | 30 | 10 | 가장 긴 요청보다 길게 |
 | `docker run`에 더할 것 | `-e SERVER_SHUTDOWN=graceful -e SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=60s` | | | |
 
-Traefik 방식은 이미지에 `curl`, `wget`, `bash` 중 하나가 있어야 한다. `node:*-alpine`에는 `wget`이, `python:*-slim`에는 `bash`가 있다.
+Traefik 방식은 이미지에 `curl`, `wget`, `bash` 중 하나가 있어야 한다. `node:*-alpine`에는 `wget`이, `python:*-slim`에는 `bash`가 있다. 3초마다 상태를 물으므로, 앱이 접속 로그를 남기면 상태 확인 주소는 로그에서 빼도록 제안한다.
 
 ## 4. 전환하기
 
@@ -73,16 +73,16 @@ Traefik 방식은 이미지에 `curl`, `wget`, `bash` 중 하나가 있어야 �
 
 ```bash
 python3 measure.py --seconds 240 --get https://api.example.com/health --get https://www.example.com/ \
-  --post https://api.example.com/login=400 --slow-post https://api.example.com/login=400
+  --post 400:https://api.example.com/login --slow-post 400:https://api.example.com/login
 ```
 
-- `=400`은 기대하는 응답 코드다. 데이터를 바꾸지 않도록 빈 값을 보내 거절되는 주소를 고른다.
+- 주소 앞의 `400:`은 기대하는 응답 코드다. 없으면 200이다. 데이터를 바꾸지 않도록 빈 값을 보내 거절되는 주소를 고른다.
 - **보낸 수와 실패한 수를 그대로 보고한다.** 재지 않았으면 무중단이라고 말하지 않는다.
 - 실패가 있으면 시각을 배포 로그와 맞춰 어느 단계인지 찾는다.
 
 ## 지킬 것
 
-- 도메인, NAS 주소, 계정, 비밀번호 해시를 저장소와 이슈에 남기지 않는다.
+- NAS 주소, 계정, 비밀번호 해시를 저장소와 이슈에 남기지 않는다. 도메인은 사용자가 드러내도 된다고 한 경우에만 남긴다.
 - `docker ... prune`을 쓰지 않는다. 다른 프로젝트의 이미지까지 지운다.
 - 템플릿의 상태 확인, 연결에서 빼기, 되돌리기, 잠금은 지우거나 느슨하게 하지 않는다.
 - 끝나면 바뀐 컨테이너 이름을 알린다. 로그 조회나 모니터링에서 예전 이름을 쓰는 곳을 고쳐야 한다.

@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { basename } from 'node:path'
 
-const { STATE, NGINX_CONF, READY = '5', NEVER_READY, STUCK, ROUTE_DOWN, BAD_NGINX, PULL_FAILS } = process.env
+const { STATE, NGINX_CONF, READY = '5', NEVER_READY, STUCK, ROUTE_DOWN, BAD_NGINX, PULL_FAILS, INSPECT_FAILS, KILLED_WHILE_SWITCHING } = process.env
 const state = JSON.parse(readFileSync(STATE, 'utf8'))
 const command = basename(process.argv[1])
 const args = process.argv.slice(2)
@@ -28,10 +28,22 @@ if (command === 'sleep') {
   }
   done()
 }
-if (command === 'timeout') done(spawnSync(args[1], args.slice(2), { stdio: 'inherit' }).status)
+// 자식이 저장한 상태를 덮어쓰지 않게 여기서는 저장하지 않는다
+if (command === 'timeout') process.exit(spawnSync(args[1], args.slice(2), { stdio: 'inherit' }).status)
 if (command === 'flock') done()
 if (command === 'nginx') done(BAD_NGINX ? 1 : 0)
-if (command === 'systemctl') { state.port = portOf(readFileSync(NGINX_CONF, 'utf8')); done() }
+if (command === 'systemctl') {
+  state.port = portOf(readFileSync(NGINX_CONF, 'utf8'))
+  if (KILLED_WHILE_SWITCHING && !state.isKilled) {
+    // nginx는 새 포트를 받아들였는데 전환하던 셸이 죽는다
+    state.isKilled = true
+    writeFileSync(STATE, JSON.stringify(state))
+    const parent = spawnSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)], { encoding: 'utf8' }).stdout.trim()
+    process.kill(Number(parent), 'SIGTERM')
+    process.exit(0)
+  }
+  done()
+}
 if (command === 'curl') {
   const direct = text.match(/localhost:(\d+)/)
   const isAnswered = direct
@@ -45,11 +57,11 @@ const container = state.containers[name]
 switch (args[0]) {
   case 'pull': done(PULL_FAILS ? 1 : 0)
   case 'ps': done(0, ['traefik', ...Object.keys(state.containers).filter((n) => text.includes('-a') || state.containers[n].running)].join('\n') + '\n')
-  case 'inspect': container ? done(0, `${text.includes('.Image') ? 'sha256:old' : healthOf(container)}\n`) : done(1, '\n')
+  case 'inspect': if (INSPECT_FAILS) done(1); container ? done(0, `${text.includes('.Image') ? 'sha256:old' : healthOf(container)}\n`) : done(1, '\n')
   case 'rename': state.containers[args[2]] = state.containers[args[1]]; delete state.containers[args[1]]; done()
   case 'start': Object.assign(container, { running: true, startedAt: state.time - 999 }); done()
   case 'stop': if (STUCK === name) done(1); container.running = false; done()
-  case 'rm': container ? delete state.containers[name] : done(1); done()
+  case 'rm': if (container?.running && args[1] !== '-f') done(1); container ? delete state.containers[name] : done(1); done()
   case 'exec': if (!state.containers[args[1]]?.running) done(1); state.containers[args[1]].drained = args[2] === 'touch'; done()
   case 'run': {
     const created = args[args.indexOf('--name') + 1]

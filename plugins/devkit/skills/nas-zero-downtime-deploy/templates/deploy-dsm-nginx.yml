@@ -245,8 +245,9 @@ jobs:
             # ============================================================
             # Switch nginx, then stop the old container
             # ============================================================
-            switch_nginx "$NEW_PORT"
+            # 전환하다 끊겨도 되돌리게 먼저 적는다. 나중에 적으면 nginx가 보는 새 컨테이너를 지울 수 있다
             IS_SWITCHED=true
+            switch_nginx "$NEW_PORT"
             # 바로 물으면 아직 이전 컨테이너가 답할 수 있다
             sleep 5
             check_domain

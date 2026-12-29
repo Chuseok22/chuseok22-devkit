@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """배포하는 동안 요청을 계속 보내 실패한 수를 센다. 기대한 응답 코드가 아니거나 연결하지 못하면 실패다.
 
-python3 measure.py --seconds 240 --get https://example.com/ --post https://example.com/login=400
-주소 뒤의 =코드는 기대하는 응답이다(기본 200). NAS 안에서 Traefik에 바로 물을 때는 --host로 도메인을 준다.
+python3 measure.py --seconds 240 --get https://example.com/ --post 400:https://example.com/login
+주소 앞의 코드는 기대하는 응답이다(기본 200). NAS 안에서 Traefik에 바로 물을 때는 --host로 도메인을 준다.
 종료 코드 0은 실패 0건, 1은 실패 있음.
 """
 import argparse
@@ -15,19 +15,28 @@ from urllib.parse import urlsplit
 
 BODY = b'{"check":""}'
 SLOW_SECONDS = 12
+TIMEOUT_SECONDS = 30
 
 
 def parse_target(text):
-    found = re.fullmatch(r"(https?://.+?)(?:=(\d{3}))?", text)
+    found = re.fullmatch(r"(?:(\d{3}):)?(https?://.+)", text)
     if not found:
         raise argparse.ArgumentTypeError(f"주소가 아니다: {text}")
-    return found[1], int(found[2] or 200)
+    return found[2], int(found[1] or 200)
+
+
+def parse_seconds(text):
+    seconds = float(text)
+    if not 0 < seconds < float("inf"):
+        raise argparse.ArgumentTypeError("0보다 큰 수여야 한다")
+    return seconds
 
 
 def send(method, url, host, hold):
     parts = urlsplit(url)
     kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    connection = kind(parts.hostname, parts.port, timeout=30 + hold)
+    connection = kind(parts.hostname, parts.port, timeout=TIMEOUT_SECONDS)
+    deadline = time.time() + hold + TIMEOUT_SECONDS
     try:
         connection.putrequest(method, (parts.path or "/") + (f"?{parts.query}" if parts.query else ""), skip_host=True)
         connection.putheader("Host", host or parts.netloc)
@@ -41,7 +50,10 @@ def send(method, url, host, hold):
             time.sleep(hold)
             connection.send(BODY[5:])
         response = connection.getresponse()
-        response.read()
+        # 소켓 제한 시간은 조각마다 새로 세므로, 끝나지 않는 응답은 전체 시간으로 끊는다
+        while response.read1(65536):
+            if time.time() > deadline:
+                raise TimeoutError
         return response.status
     finally:
         connection.close()
@@ -49,10 +61,10 @@ def send(method, url, host, hold):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--seconds", type=float, default=240)
+    parser.add_argument("--seconds", type=parse_seconds, default=240)
     parser.add_argument("--host", default="", help="Host 헤더. http://127.0.0.1:8079로 바로 물을 때 쓴다")
     for name in ("--get", "--post", "--slow-post"):
-        parser.add_argument(name, type=parse_target, action="append", default=[], metavar="URL[=코드]")
+        parser.add_argument(name, type=parse_target, action="append", default=[], metavar="[코드:]URL")
     args = parser.parse_args()
     plans = [("GET", target, .25, 0) for target in args.get] + [("POST", target, .5, 0) for target in args.post] \
         + [("POST", target, 1, SLOW_SECONDS) for target in args.slow_post]
@@ -97,7 +109,7 @@ def main():
     for failure in sorted(failures)[:30]:
         print("실패", *failure)
     print(f"합계: 보냄 {sum(r[0] for r in results.values())}, 실패 {len(failures)}")
-    return 1 if failures else 0
+    return 1 if failures or not results else 0
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -79,6 +80,32 @@ describe.concurrent('Traefik 배포', () => {
     expect(result.gap).toBe(0)
   })
 
+  it('컨테이너 상태를 읽지 못하면 아무것도 지우지 않고 멈춘다', async () => {
+    const result = await run({ blue: '' }, { INSPECT_FAILS: '1' })
+    expect(result.isOk).toBe(false)
+    expect(result.containers).toEqual({ blue: 'on' })
+  })
+
+  it.each([['curl'], ['wget'], ['bash']])('상태 확인은 %s만 있어도 200일 때만 통과한다', async (tool) => {
+    const found = (name) => spawnSync('/bin/bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
+    if (!found(tool)) return
+    let status = 200
+    const server = createServer((_, response) => { response.statusCode = status; if (status === 302) response.setHeader('location', '/login'); response.end('ok') })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const bin = mkdtempSync(join(root, 'tools-'))
+    for (const name of [tool, 'grep', 'head']) symlinkSync(found(name), join(bin, name))
+    const { runArgs } = await run({})
+    const command = runArgs[runArgs.indexOf('--health-cmd') + 1].replaceAll('8080', String(server.address().port)).replaceAll('/tmp/drain', join(bin, 'drain'))
+    const check = () => new Promise((resolve) => spawn('/bin/sh', ['-c', command], { env: { PATH: bin }, stdio: 'ignore' }).on('close', resolve))
+    try {
+      expect(await check()).toBe(0)
+      for (status of [503, 404, 302]) expect(await check(), String(status)).not.toBe(0)
+      status = 200
+      writeFileSync(join(bin, 'drain'), '')
+      expect(await check()).not.toBe(0)
+    } finally { server.close() }
+  })
+
   it('포트를 열지 않고 두 색의 라벨이 같다', async () => {
     const labels = (r) => r.runArgs.filter((_, i, all) => all[i - 1] === '--label')
     const [blue, green] = await Promise.all([run({}), run({ blue: '' })])
@@ -97,6 +124,7 @@ describe.concurrent('DSM nginx 배포', () => {
     ['전환한 뒤 도메인이 답하지 않음', { blue: '' }, { port: '8091', ROUTE_DOWN: '1' }, false, { blue: 'on' }, '8091'],
     ['nginx 설정에 이미 오류가 있음', { blue: '' }, { port: '8091', BAD_NGINX: '1' }, false, { blue: 'on' }, '8091'],
     ['이전 컨테이너가 꺼지지 않음', { blue: '' }, { port: '8091', STUCK: 'app-blue' }, true, { blue: 'on', green: 'on' }, '8092'],
+    ['전환하는 순간 배포가 끊김', { blue: '' }, { port: '8091', KILLED_WHILE_SWITCHING: '1' }, false, { blue: 'on' }, '8091'],
     ['두 색이 모두 켜짐', { blue: '', green: '' }, { port: '8091' }, true, { green: 'on' }, '8092'],
   ])('%s', { timeout: 30000 }, async (_, containers, options, isOk, expected, port) => {
     const result = await run(containers, options)
