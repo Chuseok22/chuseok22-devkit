@@ -14,7 +14,7 @@ describe('manifests', () => {
     expect([claudePlugin.name, codexPlugin.name, claudeMarket.plugins[0].name, codexMarket.plugins[0].name])
       .toEqual(['devkit', 'devkit', 'devkit', 'devkit'])
     expect([claudePlugin.version, codexPlugin.version, read('package.json').version])
-      .toEqual(['0.5.0', '0.5.0', '0.5.0'])
+      .toEqual(['0.5.1', '0.5.1', '0.5.1'])
   })
 
   it('Codex 항목에 필수 필드가 있다', () => {

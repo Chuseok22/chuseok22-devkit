@@ -56,7 +56,7 @@ async function deploy(template, containers, { port, names = {}, ...fake } = {}) 
   const status = await new Promise((resolve) => child.on('close', resolve))
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
   return {
-    isOk: status === 0, gap: state.gap, runArgs: state.runArgs, log,
+    isOk: status === 0, gap: state.gap, isCut: Boolean(state.isCut), reads: state.reads, runArgs: state.runArgs, log,
     containers: Object.fromEntries(Object.entries(state.containers).map(([n, c]) => [n.replace('app-', ''), c.drained ? 'drained' : c.running ? 'on' : 'off'])),
     ...(port && { conf: readFileSync(join(dir, 'nginx.conf'), 'utf8') }),
   }
@@ -80,8 +80,8 @@ describe.concurrent('Traefik 배포', () => {
     expect(result.gap).toBe(0)
   })
 
-  it('컨테이너 상태를 읽지 못하면 아무것도 지우지 않고 멈춘다', async () => {
-    const result = await run({ blue: '' }, { INSPECT_FAILS: '1' })
+  it.each([['상태', 'INSPECT_FAILS'], ['목록', 'LIST_FAILS']])('컨테이너 %s 조회가 실패하면 아무것도 지우지 않고 멈춘다', async (_, failure) => {
+    const result = await run({ blue: '' }, { [failure]: '1' })
     expect(result.isOk).toBe(false)
     expect(result.containers).toEqual({ blue: 'on' })
   })
@@ -143,6 +143,22 @@ describe.concurrent('DSM nginx 배포', () => {
 
   it('포트를 NAS 안에서만 연다', async () => {
     expect((await run({ blue: '' }, { port: '8091' })).runArgs).toContain('127.0.0.1:8092:8080')
+  })
+})
+
+// 조회를 자리마다 한 번씩 실패시켜, 요청을 받을 컨테이너가 없거나 연결된 채 꺼지는 순간이 있는지 본다.
+// 배포를 한꺼번에 많이 돌리므로 다른 테스트의 시간을 뺏지 않게 따로 돌린다
+describe('조회가 어느 순간에 실패해도 끊기지 않는다', () => {
+  it.each([
+    ['Traefik', 'blue', 'deploy-traefik.yml', {}],
+    ['Traefik', 'green', 'deploy-traefik.yml', {}],
+    ['DSM nginx', 'blue', 'deploy-dsm-nginx.yml', { port: '8091' }],
+    ['DSM nginx', 'green', 'deploy-dsm-nginx.yml', { port: '8092' }],
+  ])('%s, %s가 서비스 중', { timeout: 60000 }, async (_, color, template, options) => {
+    const { reads } = await deploy(template, { [color]: '' }, options)
+    const results = await Promise.all(Array.from({ length: reads }, (_, i) => deploy(template, { [color]: '' }, { ...options, READ_FAILS_AT: String(i + 1) })))
+    const broken = results.flatMap((r, i) => (r.gap || r.isCut || !Object.values(r.containers).includes('on') ? [i + 1] : []))
+    expect(broken, '끊긴 조회의 순서').toEqual([])
   })
 })
 

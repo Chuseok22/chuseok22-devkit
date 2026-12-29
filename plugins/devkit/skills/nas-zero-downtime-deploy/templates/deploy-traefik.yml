@@ -115,27 +115,29 @@ jobs:
             echo "⬇️ Pulling Docker image: $IMAGE"
             SUDO docker pull "$IMAGE"
 
-            # 상태를 읽지 못한 것을 "없다"로 보면 멀쩡한 컨테이너를 지우게 되므로, 지우기 전에 멈춘다
-            for color in blue green; do
-              if has_container "$PROJECT_NAME-$color"; then
-                case "$(health_of "$PROJECT_NAME-$color")" in
-                  healthy|unhealthy|starting) ;;
-                  *) echo "❌ $PROJECT_NAME-$color 의 상태를 읽지 못해 멈춥니다. 이 템플릿이 만든 컨테이너인지 확인하세요"; exit 1 ;;
-                esac
-              fi
-            done
+            # 읽지 못한 것을 "없다"로 보면 멀쩡한 컨테이너를 지우게 되므로, 두 색의 상태를 먼저 읽고 하나라도 모르면 지우기 전에 멈춘다
+            read_state() {
+              NAMES=$(SUDO docker ps -a --format '{{.Names}}') || return 1
+              printf '%s\n' "$NAMES" | grep -Fxq -- "$1" || { echo absent; return 0; }
+              STATE=$(health_of "$1")
+              case "$STATE" in healthy|unhealthy|starting) echo "$STATE" ;; *) return 1 ;; esac
+            }
+            BLUE_STATE=$(read_state "$PROJECT_NAME-blue") && GREEN_STATE=$(read_state "$PROJECT_NAME-green") || {
+              echo "❌ $PROJECT_NAME-blue, $PROJECT_NAME-green 의 상태를 읽지 못해 멈춥니다. 이 템플릿이 만든 컨테이너인지 확인하세요"
+              exit 1
+            }
 
             # 요청을 받고 있는 색은 그대로 두고 다른 색에 새 버전을 켠다
-            if [ "$(health_of "$PROJECT_NAME-blue")" = "healthy" ]; then
-              OLD="$PROJECT_NAME-blue"; NEW="$PROJECT_NAME-green"
+            if [ "$BLUE_STATE" = "healthy" ]; then
+              OLD="$PROJECT_NAME-blue"; OLD_STATE="$BLUE_STATE"; NEW="$PROJECT_NAME-green"; NEW_STATE="$GREEN_STATE"
             else
-              OLD="$PROJECT_NAME-green"; NEW="$PROJECT_NAME-blue"
+              OLD="$PROJECT_NAME-green"; OLD_STATE="$GREEN_STATE"; NEW="$PROJECT_NAME-blue"; NEW_STATE="$BLUE_STATE"
             fi
-            echo "🎨 $OLD → $NEW"
+            echo "🎨 $OLD($OLD_STATE) → $NEW($NEW_STATE)"
 
-            if has_container "$NEW"; then
+            if [ "$NEW_STATE" != "absent" ]; then
               echo "🧹 지난 배포에서 남은 $NEW 를 지웁니다"
-              if [ "$(health_of "$NEW")" = "healthy" ]; then drain "$NEW"; fi
+              if [ "$NEW_STATE" = "healthy" ]; then drain "$NEW"; fi
               remove_container "$NEW"
             fi
 
@@ -145,7 +147,7 @@ jobs:
               if [ "$DEPLOY_OK" != "true" ]; then
                 echo "⚠️ Deploy failed: going back to $OLD"
                 SUDO docker logs --tail 50 "$NEW" || true
-                if has_container "$OLD"; then
+                if [ "$OLD_STATE" != "absent" ]; then
                   # 이전 컨테이너를 다시 연결한 뒤에만 새 컨테이너를 지운다
                   SUDO docker exec "$OLD" rm -f "$DRAIN_FILE" && wait_until_healthy "$OLD" || exit $status
                   sleep "$ROUTING_WAIT"
@@ -179,7 +181,7 @@ jobs:
             wait_until_healthy "$NEW"
             sleep "$ROUTING_WAIT"
 
-            if [ "$(health_of "$OLD")" = "healthy" ]; then drain "$OLD"; fi
+            if [ "$OLD_STATE" = "healthy" ] && [ "$(health_of "$OLD")" != "unhealthy" ]; then drain "$OLD"; fi
             # 이전 컨테이너가 빠졌으므로 이제 답하는 것은 새 컨테이너다
             check_route
             DEPLOY_OK=true
