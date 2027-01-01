@@ -14,7 +14,7 @@ describe('manifests', () => {
     expect([claudePlugin.name, codexPlugin.name, claudeMarket.plugins[0].name, codexMarket.plugins[0].name])
       .toEqual(['devkit', 'devkit', 'devkit', 'devkit'])
     expect([claudePlugin.version, codexPlugin.version, read('package.json').version])
-      .toEqual(['0.5.1', '0.5.1', '0.5.1'])
+      .toEqual(['0.6.0', '0.6.0', '0.6.0'])
   })
 
   it('Codex 항목에 필수 필드가 있다', () => {
@@ -31,5 +31,6 @@ describe('manifests', () => {
     expect(existsSync('plugins/devkit/skills/naver-receipt-review/SKILL.md')).toBe(true)
     expect(existsSync('plugins/devkit/skills/project-setup/SKILL.md')).toBe(true)
     expect(existsSync('plugins/devkit/skills/nas-zero-downtime-deploy/SKILL.md')).toBe(true)
+    expect(existsSync('plugins/devkit/skills/shorts-maker/SKILL.md')).toBe(true)
   })
 })

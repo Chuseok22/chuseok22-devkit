@@ -1,0 +1,20 @@
+{
+  "name": "beat-recap",
+  "opening_cells": 18,
+  "cycle": [
+    { "slot": "fast1", "cells": 12, "kind": "cuts" },
+    { "slot": "mid", "cells": 4, "kind": "title" },
+    { "slot": "fast2", "cells": 8, "kind": "cuts" },
+    { "slot": "hero", "cells": 8, "kind": "title", "result_at": 4 }
+  ],
+  "style": {
+    "gold": [[255, 244, 200], [222, 170, 72]],
+    "text": [255, 255, 255],
+    "note": [225, 228, 235],
+    "shade": [6, 7, 12],
+    "card": [12, 12, 18],
+    "sans": ["Pretendard-Bold.otf", "NotoSansKR-Bold.otf", "NotoSansCJK-Bold.ttc", "AppleSDGothicNeo.ttc#6", "malgunbd.ttf"],
+    "light": ["Pretendard-Medium.otf", "NotoSansKR-Medium.otf", "NotoSansCJK-Regular.ttc", "AppleSDGothicNeo.ttc#2", "malgun.ttf"],
+    "serif": ["KoPub Batang Bold.ttf", "NotoSerifKR-Bold.otf", "NotoSerifCJK-Bold.ttc", "AppleMyungjo.ttf", "batang.ttc"]
+  }
+}
