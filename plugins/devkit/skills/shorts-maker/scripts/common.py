@@ -2,6 +2,7 @@
 import array
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -29,6 +30,14 @@ def load_project(folder):
         fail(f"{path}이 없습니다")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def latest_version(out, name):
+    """out 폴더에 있는 가장 최근 버전 번호. 없으면 0."""
+    if not os.path.isdir(out):
+        return 0
+    found = (re.fullmatch(re.escape(name) + r"-v(\d+)-silent\.mp4", f) for f in os.listdir(out))
+    return max((int(m.group(1)) for m in found if m), default=0)
 
 
 def cycle_cells(concept):

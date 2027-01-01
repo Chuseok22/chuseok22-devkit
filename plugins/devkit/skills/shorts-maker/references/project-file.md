@@ -27,7 +27,7 @@
 | 키 | 뜻 |
 |---|---|
 | `concept` | 컨셉 이름 |
-| `output` | 결과 파일 이름. 기본 `shorts` |
+| `output` | 결과 파일 이름. 기본 `shorts`. 뒤에 `-v1`, `-v2`처럼 번호가 붙는다 |
 | `song.step` | `beat.py`의 `step` |
 | `song.cycle_start` | `cycle_starts` 중 첫 묶음으로 쓸 시각. 앞에 오프닝 길이(`step` × 18)만큼 소리가 남아 있어야 한다 |
 | `song.file` | 없으면 무음 영상만 만든다 |

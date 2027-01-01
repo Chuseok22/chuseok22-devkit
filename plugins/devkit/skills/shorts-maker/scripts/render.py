@@ -2,16 +2,18 @@
 """프로젝트 파일(shorts.json)로 쇼츠를 만든다.
 
 사용: uv run --no-project --with pillow python render.py 작업폴더 [--sheet]
+만들 때마다 out/이름-v번호.mp4로 저장하고 이전 버전은 그대로 둔다.
 --sheet는 영상 대신 모든 컷을 한 장에 모은 out/sheet-N.jpg를 만든다."""
 import argparse
 import io
 import os
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from common import fail, load_concept, load_project, run
+from common import fail, latest_version, load_concept, load_project, run
 
 VIDEO = (".mp4", ".mov", ".m4v", ".webm")
 FONT_DIRS = ["~/Library/Fonts", "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental",
@@ -290,12 +292,22 @@ class Maker:
         out = os.path.join(self.folder, "out")
         os.makedirs(out, exist_ok=True)
         name = self.project.get("output", "shorts")
-        silent, full = (os.path.join(out, f"{name}{end}.mp4") for end in ("-silent", ""))
         song = self.project["song"]
         begin = self.song_begin() if song.get("file") else None
-        for old in (silent, full):  # 도중에 멈췄을 때 이전 영상을 새 결과로 착각하지 않게 한다
-            if os.path.exists(old):
-                os.remove(old)
+        # 끝까지 성공했을 때만 버전 번호를 붙인다. 도중에 멈추면 이전 버전만 남는다
+        with tempfile.TemporaryDirectory(prefix=".making-", dir=out) as making:
+            silent, full = os.path.join(making, "silent.mp4"), os.path.join(making, "full.mp4")
+            self.encode(pool, silent)
+            if begin is not None:
+                self.add_song(silent, full, begin)
+            version = f"{name}-v{latest_version(out, name) + 1}"
+            for made, end in ((full, ""), (silent, "-silent")):
+                if os.path.exists(made):
+                    path = os.path.join(out, f"{version}{end}.mp4")
+                    os.replace(made, path)
+                    print(path)
+
+    def encode(self, pool, silent):
         encoder = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.w}x{self.h}", "-r", str(self.fps), "-i", "-",
              "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "fast", "-crf", "16",
@@ -307,13 +319,12 @@ class Maker:
         encoder.stdin.close()
         if encoder.wait():
             fail("영상을 저장하지 못했습니다")
-        print(silent)
-        if begin is not None:
-            seconds = self.plan[-1][1] / self.fps
-            run(["ffmpeg", "-v", "error", "-y", "-i", silent, "-ss", f"{begin:.4f}", "-i", self.path(song["file"]), "-map", "0:v", "-map", "1:a",
-                 "-c:v", "copy", "-af", f"afade=t=in:d=0.03,afade=t=out:st={max(0, seconds - .8):.3f}:d=0.8,apad", "-c:a", "aac", "-b:a", "192k",
-                 "-t", f"{seconds:.3f}", "-movflags", "+faststart", full])
-            print(full)
+
+    def add_song(self, silent, full, begin):
+        seconds = self.plan[-1][1] / self.fps
+        run(["ffmpeg", "-v", "error", "-y", "-i", silent, "-ss", f"{begin:.4f}", "-i", self.path(self.project["song"]["file"]), "-map", "0:v", "-map", "1:a",
+             "-c:v", "copy", "-af", f"afade=t=in:d=0.03,afade=t=out:st={max(0, seconds - .8):.3f}:d=0.8,apad", "-c:a", "aac", "-b:a", "192k",
+             "-t", f"{seconds:.3f}", "-movflags", "+faststart", full])
 
 
 def main():

@@ -127,7 +127,7 @@ describe.skipIf(!canRender)('박자와 렌더링', () => {
   }, 60000)
 
   it('곡을 지정했는데 음악 포함 영상이 없으면 검사가 실패한다', () => {
-    const full = join(dir, 'out/shorts.mp4')
+    const full = join(dir, 'out/shorts-v1.mp4')
     expect(existsSync(full)).toBe(true)
     renameSync(full, `${full}.bak`)
     const run = plain('check.py', dir)
@@ -136,19 +136,26 @@ describe.skipIf(!canRender)('박자와 렌더링', () => {
     expect(run.stderr).toMatch(/음악이 들어간 영상이 없습니다/)
   }, 30000)
 
-  it('곡이 모자라면 영상을 만들기 전에 멈추고, 만들다 멈추면 이전 결과를 남기지 않는다', () => {
+  it('만들 때마다 새 번호로 남기고, 도중에 실패하면 이전 버전만 그대로 둔다', () => {
     const copy = mkdtempSync(join(tmpdir(), 'shorts-stale-'))
     cpSync(dir, copy, { recursive: true })
     const write = (song) => writeFileSync(join(copy, 'shorts.json'), JSON.stringify({ ...project, song: { ...project.song, ...song } }))
-    const silent = readFileSync(join(copy, 'out/shorts-silent.mp4'))
+    const videos = () => readdirSync(join(copy, 'out')).filter((f) => !f.startsWith('sheet')).sort()
+    const first = readFileSync(join(copy, 'out/shorts-v1.mp4'))
+    expect(videos()).toEqual(['shorts-v1-silent.mp4', 'shorts-v1.mp4'])
     write({ cycle_start: 0.1 })
     expect(pillow('render.py', copy).stderr).toMatch(/곡이 모자랍니다/)
-    expect(readFileSync(join(copy, 'out/shorts-silent.mp4')).equals(silent)).toBe(true)
 
     writeFileSync(join(copy, 'broken.wav'), 'x')
     write({ file: 'broken.wav' })
     expect(pillow('render.py', copy).status).not.toBe(0)
-    expect(existsSync(join(copy, 'out/shorts.mp4'))).toBe(false)
+    expect(videos()).toEqual(['shorts-v1-silent.mp4', 'shorts-v1.mp4'])
+
+    write({})
+    expect(pillow('render.py', copy).status).toBe(0)
+    expect(videos()).toEqual(['shorts-v1-silent.mp4', 'shorts-v1.mp4', 'shorts-v2-silent.mp4', 'shorts-v2.mp4'])
+    expect(readFileSync(join(copy, 'out/shorts-v1.mp4')).equals(first)).toBe(true)
+    expect(plain('check.py', copy).stdout).toMatch(/검사한 버전: shorts-v2/)
     rmSync(copy, { recursive: true, force: true })
   }, 90000)
 

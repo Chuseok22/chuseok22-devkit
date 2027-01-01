@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""완성된 영상의 컷이 정한 칸에 있는지, 강조되는 박에 소리가 맞는지 잰다.
+"""가장 최근 버전의 컷이 정한 칸에 있는지, 강조되는 박에 소리가 맞는지 잰다.
 
 사용: python3 check.py 작업폴더
 어긋난 곳이 있으면 1로 끝난다. 표준 라이브러리와 ffmpeg만 쓴다."""
@@ -7,7 +7,7 @@ import argparse
 import os
 import sys
 
-from common import RATE, fail, load_concept, load_project, read_cuts, read_sound
+from common import RATE, fail, latest_version, load_concept, load_project, read_cuts, read_sound
 
 
 def attack(samples, at):
@@ -25,9 +25,12 @@ def main():
     project = load_project(args.folder)
     concept = load_concept(project["concept"], args.folder)
     step, fps, name = project["song"]["step"], project.get("fps", 60), project.get("output", "shorts")
-    silent = os.path.join(args.folder, "out", f"{name}-silent.mp4")
-    if not os.path.exists(silent):
+    out = os.path.join(args.folder, "out")
+    version = latest_version(out, name)
+    if not version:
         fail("먼저 render.py로 영상을 만드세요")
+    silent, full = (os.path.join(out, f"{name}-v{version}{end}.mp4") for end in ("-silent", ""))
+    print(f"검사한 버전: {name}-v{version}")
     seen = read_cuts(silent, 0.004)
     quiet, accents = [], []
     at = concept["opening_cells"]
@@ -49,7 +52,6 @@ def main():
     for line in quiet:
         print("  -", line)
     late = []
-    full = os.path.join(args.folder, "out", f"{name}.mp4")
     if not project["song"].get("file"):
         print("소리: 곡이 없어 재지 않았습니다")
     elif not os.path.exists(full):
