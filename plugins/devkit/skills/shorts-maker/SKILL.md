@@ -17,6 +17,7 @@ description: "사진과 영상 폴더를 받아 곡의 박자에 맞춰 컷이 �
 ## 준비
 
 - `ffmpeg`, `python3`, `uv`가 필요하다. 없으면 무엇을 왜 설치하는지 알리고 허락을 받는다. Pillow는 `uv run --with pillow`가 임시로 받으므로 설치하지 않는다.
+- 글꼴은 컨셉의 `style`에 적힌 후보 중 설치된 것을 쓴다. macOS는 기본 글꼴로 된다. `글꼴이 하나도 없습니다`가 나오면 후보를 설치할지 묻거나, `shorts.json`의 `style`에 설치된 한글 글꼴의 전체 경로를 적는다.
 - 작업 폴더를 정한다. 사용자가 말하지 않았으면 묻는다. 결과물은 사진이 섞여 커지므로 git 저장소 안에는 두지 않는다.
 - **원본을 고치거나 옮기지 않는다.** `{작업}/assets/`에 복사해서 쓴다.
 - macOS에서 다운로드, 데스크탑, 문서 폴더를 읽지 못하면(`Operation not permitted`) 우회하지 말고, 폴더를 `동영상(Movies)` 같은 곳으로 옮겨 달라고 한다.
@@ -47,7 +48,7 @@ uv run --no-project --with pillow python {skill}/scripts/scan.py {소재 폴더}
 ## 3. 박자 재기
 
 ```bash
-python3 {skill}/scripts/beat.py {곡 또는 참고 영상} --concept beat-recap
+python3 {skill}/scripts/beat.py {곡 또는 참고 영상} --concept beat-recap --folder {작업}
 ```
 
 `step`(한 칸 길이)과 `cycle_starts`(묶음이 시작하는 시각)가 나온다.

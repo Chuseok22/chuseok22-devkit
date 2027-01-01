@@ -27,12 +27,12 @@ def probe(path):
     return float(data.get("format", {}).get("duration", 0)), stream
 
 
-def photo(path, folder):
+def photo(path, source, folder):
     """아이폰 HEIC는 Pillow가 읽지 못해 JPEG로 바꿔 둔다."""
     if path.lower().endswith((".heic", ".heif")):
         if not shutil.which("sips"):
             return None, "HEIC는 이 컴퓨터에서 바꾸지 못했습니다. JPEG로 넣어 주세요"
-        target = os.path.join(folder, "converted", os.path.basename(path) + ".jpg")
+        target = os.path.join(folder, "converted", os.path.relpath(path, source) + ".jpg")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if not os.path.exists(target):
             subprocess.run(["sips", "-s", "format", "jpeg", path, "--out", target], capture_output=True, check=True)
@@ -40,7 +40,7 @@ def photo(path, folder):
     return path, None
 
 
-def look(path, folder):
+def look(path, source, folder):
     """(보여 줄 그림들, 설명)"""
     if path.lower().endswith(VIDEO):
         seconds, stream = probe(path)
@@ -58,7 +58,7 @@ def look(path, folder):
         if dark:
             notes.append(f"어두운 장면 {dark}/{len(shots)}")
         return shots, ", ".join(notes), path
-    usable, problem = photo(path, folder)
+    usable, problem = photo(path, source, folder)
     if problem:
         return [], problem, path
     im = ImageOps.exif_transpose(Image.open(usable))
@@ -80,9 +80,9 @@ def main():
         fail("사진이나 영상이 없습니다")
     os.makedirs(args.result, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
-        looks = list(pool.map(lambda f: look(f, args.result), files))
-    font_path, index = find_font(load_concept("beat-recap")["style"]["sans"])
-    font = ImageFont.truetype(font_path, 18, index=index)
+        looks = list(pool.map(lambda f: look(f, args.source, args.result), files))
+    found = find_font(load_concept("beat-recap")["style"]["sans"], required=False)
+    font = ImageFont.truetype(found[0], 18, index=found[1]) if found else ImageFont.load_default(18)  # 번호만 읽히면 된다
     tiles, listing = [], []
     for number, (path, (shots, note, usable)) in enumerate(zip(files, looks)):
         name = unicodedata.normalize("NFC", os.path.relpath(path, args.source))

@@ -19,7 +19,7 @@ FONT_DIRS = ["~/Library/Fonts", "/Library/Fonts", "/System/Library/Fonts", "/Sys
 BASE = (1080, 1920)  # 글자 크기와 위치는 이 크기를 기준으로 적고, 출력 크기에 맞춰 줄인다
 
 
-def find_font(names):
+def find_font(names, required=True):
     """앞에 적은 글꼴부터 찾는다. '파일#번호'는 묶음 글꼴(ttc)의 몇 번째인지를 뜻한다."""
     found = {}
     for folder in FONT_DIRS:
@@ -31,6 +31,8 @@ def find_font(names):
         path = file if os.path.isabs(file) and os.path.exists(file) else found.get(file.lower())
         if path:
             return path, int(index or 0)
+    if not required:
+        return None
     fail(f"글꼴이 하나도 없습니다: {', '.join(names)}")
 
 
@@ -230,7 +232,7 @@ class Maker:
         if "card" in item:
             source = [self.card(item["card"])]
         elif item["src"].lower().endswith(VIDEO):
-            source = self.clip(item, 1 if only else count)
+            source = self.clip(item, max(only) + 1 if only else count)
         else:
             source = [self.photo(item["src"])]
         moving = item["kind"] != "cuts"
@@ -273,11 +275,27 @@ class Maker:
             sheet.save(path, quality=88)
             print(path)
 
+    def song_begin(self):
+        """곡의 몇 초부터 쓸지. 영상을 만들기 전에 불러서 곡 문제를 먼저 알린다."""
+        song = self.project["song"]
+        if not os.path.exists(self.path(song["file"])):
+            fail(f"곡 파일이 없습니다: {song['file']}")
+        opening = self.concept["opening_cells"] * self.step
+        begin = song["cycle_start"] - opening
+        if begin < -0.001:
+            fail(f"곡이 모자랍니다. 묶음 시작 전에 {opening:.2f}초가 필요합니다. 다음 묶음 시작을 쓰세요")
+        return max(0, begin)
+
     def video(self, pool):
         out = os.path.join(self.folder, "out")
         os.makedirs(out, exist_ok=True)
         name = self.project.get("output", "shorts")
-        silent = os.path.join(out, f"{name}-silent.mp4")
+        silent, full = (os.path.join(out, f"{name}{end}.mp4") for end in ("-silent", ""))
+        song = self.project["song"]
+        begin = self.song_begin() if song.get("file") else None
+        for old in (silent, full):  # 도중에 멈췄을 때 이전 영상을 새 결과로 착각하지 않게 한다
+            if os.path.exists(old):
+                os.remove(old)
         encoder = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.w}x{self.h}", "-r", str(self.fps), "-i", "-",
              "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "fast", "-crf", "16",
@@ -290,14 +308,9 @@ class Maker:
         if encoder.wait():
             fail("영상을 저장하지 못했습니다")
         print(silent)
-        song = self.project["song"]
-        if song.get("file"):
+        if begin is not None:
             seconds = self.plan[-1][1] / self.fps
-            begin = song["cycle_start"] - self.concept["opening_cells"] * self.step
-            if begin < -0.001:
-                fail(f"곡이 모자랍니다. 묶음 시작 전에 {self.concept['opening_cells'] * self.step:.2f}초가 필요합니다. 다음 묶음 시작을 쓰세요")
-            full = os.path.join(out, f"{name}.mp4")
-            run(["ffmpeg", "-v", "error", "-y", "-i", silent, "-ss", f"{max(0, begin):.4f}", "-i", self.path(song["file"]), "-map", "0:v", "-map", "1:a",
+            run(["ffmpeg", "-v", "error", "-y", "-i", silent, "-ss", f"{begin:.4f}", "-i", self.path(song["file"]), "-map", "0:v", "-map", "1:a",
                  "-c:v", "copy", "-af", f"afade=t=in:d=0.03,afade=t=out:st={max(0, seconds - .8):.3f}:d=0.8,apad", "-c:a", "aac", "-b:a", "192k",
                  "-t", f"{seconds:.3f}", "-movflags", "+faststart", full])
             print(full)

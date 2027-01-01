@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -124,5 +124,76 @@ describe.skipIf(!canRender)('박자와 렌더링', () => {
     const run = pillow('scan.py', join(dir, 'assets'), join(dir, 'work'))
     expect(run.status, run.stderr).toBe(0)
     expect(JSON.parse(readFileSync(join(dir, 'work/materials.json'), 'utf8'))).toHaveLength(25)
+  }, 60000)
+
+  it('곡을 지정했는데 음악 포함 영상이 없으면 검사가 실패한다', () => {
+    const full = join(dir, 'out/shorts.mp4')
+    expect(existsSync(full)).toBe(true)
+    renameSync(full, `${full}.bak`)
+    const run = plain('check.py', dir)
+    renameSync(`${full}.bak`, full)
+    expect(run.status, run.stdout).toBe(1)
+    expect(run.stderr).toMatch(/음악이 들어간 영상이 없습니다/)
+  }, 30000)
+
+  it('곡이 모자라면 영상을 만들기 전에 멈추고, 만들다 멈추면 이전 결과를 남기지 않는다', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'shorts-stale-'))
+    cpSync(dir, copy, { recursive: true })
+    const write = (song) => writeFileSync(join(copy, 'shorts.json'), JSON.stringify({ ...project, song: { ...project.song, ...song } }))
+    const silent = readFileSync(join(copy, 'out/shorts-silent.mp4'))
+    write({ cycle_start: 0.1 })
+    expect(pillow('render.py', copy).stderr).toMatch(/곡이 모자랍니다/)
+    expect(readFileSync(join(copy, 'out/shorts-silent.mp4')).equals(silent)).toBe(true)
+
+    writeFileSync(join(copy, 'broken.wav'), 'x')
+    write({ file: 'broken.wav' })
+    expect(pillow('render.py', copy).status).not.toBe(0)
+    expect(existsSync(join(copy, 'out/shorts.mp4'))).toBe(false)
+    rmSync(copy, { recursive: true, force: true })
+  }, 90000)
+
+  it('강조 화면이 영상이면 미리보기도 결과가 뜨는 시점의 장면을 보여 준다', () => {
+    const code = `
+import sys
+sys.path.insert(0, ${JSON.stringify(`${skill}/scripts`)})
+from render import Maker
+maker = Maker(sys.argv[1])
+item = {"src": "assets/clip.mp4", "kind": "title", "result_frame": 14}
+draw, which = maker.frames(0, 29, item, [0, 14])
+item_all = maker.frames(0, 29, item)[0]
+assert draw(14).tobytes() == item_all(14).tobytes()
+`
+    const run = spawnSync('uv', ['run', '--no-project', '--with', 'pillow', 'python', '-c', code, dir], { encoding: 'utf8', env })
+    expect(run.status, run.stderr).toBe(0)
+  }, 60000)
+
+  it('쉬는 칸이나 강조가 없는 새 컨셉도 작업 폴더에서 읽고 검사한다', () => {
+    const copy = mkdtempSync(join(tmpdir(), 'shorts-concept-'))
+    cpSync(dir, copy, { recursive: true })
+    mkdirSync(join(copy, 'concepts'))
+    const concept = JSON.parse(readFileSync(`${skill}/concepts/beat-recap.json`, 'utf8'))
+    writeFileSync(join(copy, 'concepts/all-cuts.json'), JSON.stringify({ ...concept, name: 'all-cuts', cycle: [{ slot: 'fast', cells: 8, kind: 'cuts' }] }))
+    const beat = plain('beat.py', join(copy, 'song.wav'), '--concept', 'all-cuts', '--folder', copy)
+    expect(beat.status, beat.stderr).toBe(0)
+    expect(JSON.parse(beat.stdout).sure).toBe(false)
+    writeFileSync(join(copy, 'shorts.json'), JSON.stringify({ ...project, concept: 'all-cuts', cycles: [{ fast: project.cycles[0].fast2 }] }))
+    expect(pillow('render.py', copy).status).toBe(0)
+    const check = plain('check.py', copy)
+    expect(check.status, check.stdout + check.stderr).toBe(0)
+    expect(check.stdout).toMatch(/강조되는 박이 없어/)
+    rmSync(copy, { recursive: true, force: true })
+  }, 90000)
+
+  it.skipIf(!existsSync('/usr/bin/sips'))('하위 폴더에 이름이 같은 HEIC가 있어도 섞이지 않는다', () => {
+    const source = join(dir, 'heic')
+    for (const [folder, i] of [['a', 3], ['b', 20]]) {
+      mkdirSync(join(source, folder), { recursive: true })
+      execFileSync('sips', ['-s', 'format', 'heic', join(dir, 'assets', `${i}.png`), '--out', join(source, folder, 'IMG_1.HEIC')])
+    }
+    const run = pillow('scan.py', source, join(dir, 'heic-work'))
+    expect(run.status, run.stderr).toBe(0)
+    const [a, b] = JSON.parse(readFileSync(join(dir, 'heic-work/materials.json'), 'utf8')).map((m) => m.use)
+    expect(a).not.toBe(b)
+    expect(readFileSync(a).equals(readFileSync(b))).toBe(false)
   }, 60000)
 })

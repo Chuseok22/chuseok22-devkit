@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """곡의 한 칸 길이와 묶음이 시작하는 시각을 찾는다. 참고 쇼츠를 주면 그 영상의 컷 위치도 함께 쓴다.
 
-사용: python3 beat.py 곡또는영상 [--concept beat-recap] [--from 초] [--to 초]
+사용: python3 beat.py 곡또는영상 [--concept beat-recap] [--folder 작업폴더] [--from 초] [--to 초]
 표준 라이브러리와 ffmpeg만 쓴다."""
 import argparse
 import json
@@ -38,7 +38,8 @@ def find_step(points, low, high):
 def find_start(cells, concept):
     """묶음이 몇 번째 칸에서 시작하는지. 컷이 있어야 할 칸은 세고 쉬는 칸은 약한 자리를 고른다."""
     length, wanted = cycle_cells(concept), cut_cells(concept)
-    gain, loss = 1 / len(wanted), 1 / (length - len(wanted))
+    rests = length - len(wanted)
+    gain, loss = 1 / len(wanted), 1 / rests if rests else 0  # 쉬는 칸이 없으면 시작을 가릴 수 없어 sure가 false가 된다
 
     def score(offset):
         return sum(v * (gain if (n - offset) % length in wanted else -loss) for n, v in cells.items())
@@ -52,13 +53,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("source")
     p.add_argument("--concept", default="beat-recap")
+    p.add_argument("--folder", default=".", help="작업 폴더. 그 안의 concepts/를 먼저 찾는다")
     p.add_argument("--from", dest="start", type=float, default=0, help="분석을 시작할 시각(초). 앞의 말소리를 건너뛸 때 쓴다")
     p.add_argument("--to", dest="end", type=float)
     p.add_argument("--min-step", type=float, default=0.09)
     p.add_argument("--max-step", type=float, default=0.16)
     args = p.parse_args()
 
-    concept = load_concept(args.concept)
+    concept = load_concept(args.concept, args.folder)
     samples = read_sound(args.source)
     end = args.end or len(samples) / RATE
     points = [(i * HOP / RATE, v) for i, v in enumerate(onsets(samples)) if v and args.start <= i * HOP / RATE < end]

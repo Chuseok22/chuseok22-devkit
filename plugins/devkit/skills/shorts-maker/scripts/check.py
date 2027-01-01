@@ -50,15 +50,19 @@ def main():
         print("  -", line)
     late = []
     full = os.path.join(args.folder, "out", f"{name}.mp4")
-    if project["song"].get("file") and os.path.exists(full):
+    if not project["song"].get("file"):
+        print("소리: 곡이 없어 재지 않았습니다")
+    elif not os.path.exists(full):
+        fail(f"음악이 들어간 영상이 없습니다: {full}. render.py를 다시 실행하세요")
+    elif not accents:
+        print("소리: 강조되는 박이 없어 재지 않았습니다")
+    else:
         samples = read_sound(full)
         gaps = [(n, c * step, (attack(samples, c * step) - round(c * step * fps) / fps) * 1000) for n, c in accents]
         late = [g for g in gaps if abs(g[2]) > 40]
         print(f"소리: 강조되는 박 {len(gaps)}곳, 가장 큰 차이 {max(abs(g[2]) for g in gaps):.0f}ms")
         for n, t, gap in late:
             print(f"  - {n}번째 묶음 {t:.2f}초: {gap:+.0f}ms")
-    else:
-        print("소리: 곡이 없어 재지 않았습니다")
     sys.exit(1 if quiet or late else 0)
 
 
